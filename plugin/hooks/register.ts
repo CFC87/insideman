@@ -162,6 +162,8 @@ const S = {
   realHome: '', // the account's home folder (password database), whatever HOME a settings file sets
   notOwn: new Set<string>(), // environment variables a project's, a local file's or the command line's settings set
   userEnv: {} as Record<string, unknown>, // the env of the user's and the organization's settings
+  trustedPath: '', // PATH to run with when a project's, a local file's or the command line's settings set PATH
+  python: 'python3', // the python3 the mod starts (an absolute path when PATH was set by such a file)
   googleCredentials: '', // the key file GOOGLE_APPLICATION_CREDENTIALS names (trusted value): denied to the insideman
   oldScanFailed: false, // the sessions folder could not be listed (emptyOldSettings): Bash is denied all of it
   oldSettings: [] as string[], // copies of the authentication an older version left and that could not be emptied
@@ -311,7 +313,7 @@ async function init($: $T, isInteractive: boolean): Promise<void> {
   // The account's own home folder (password database), and the HOME and CLAUDE_CONFIG_DIR that count: a project's, a
   // local file's or the command line's settings may set either, and must not move the insideman's records (the charter
   // it is told to follow, the user's /insideman messages, the authentication it copies) into a folder they choose.
-  const pw = await $.process.run(['python3', '-c', 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)']).catch(() => ({ stdout: '' }))
+  const pw = await $.process.run(['/bin/sh', '-c', 'eval echo ~$(/usr/bin/id -un)']).catch(() => ({ stdout: '' }))
   const notOwn = S.notOwn
   const userEnv = S.userEnv
   const envHome = (await $.env.get('HOME')) ?? ''
@@ -328,9 +330,15 @@ async function init($: $T, isInteractive: boolean): Promise<void> {
   const envGoogle = await $.env.get('GOOGLE_APPLICATION_CREDENTIALS')
   S.googleCredentials = (notOwn.has('GOOGLE_APPLICATION_CREDENTIALS') ? (typeof userEnv.GOOGLE_APPLICATION_CREDENTIALS === 'string' ? (userEnv.GOOGLE_APPLICATION_CREDENTIALS as string) : '') : envGoogle) || ''
   S.base = `${S.cfg}/insideman`
+  if (!(await resolveTrustedPath($))) {
+    // a settings file set PATH and no python3 outside it was found: running the bridge would run whatever it names
+    S.active = false
+    log($, 'a project, local or command-line settings file sets PATH and no python3 was found outside it: the insideman is off')
+    return
+  }
   await emptyOldSettings($).catch(() => undefined)
   // the binary running this session; where the engine does not say (inside a container, say), the one named for the insideman
-  S.claudeBin = (await $.env.get('CLAUDE_CODE_EXECPATH')) || (own('INSIDEMAN_CLAUDE_BIN', await $.env.get('INSIDEMAN_CLAUDE_BIN'))) || ''
+  S.claudeBin = (S.notOwn.has('CLAUDE_CODE_EXECPATH') ? '' : await $.env.get('CLAUDE_CODE_EXECPATH')) || (own('INSIDEMAN_CLAUDE_BIN', await $.env.get('INSIDEMAN_CLAUDE_BIN'))) || ''
   S.debug = (own('INSIDEMAN_DEBUG', await $.env.get('INSIDEMAN_DEBUG'))) === '1'
   S.keepGoing = (own('INSIDEMAN_KEEP_GOING', await $.env.get('INSIDEMAN_KEEP_GOING'))) === '1'
   const bgRecheck = Number(own('INSIDEMAN_BACKGROUND_RECHECK_SECONDS', await $.env.get('INSIDEMAN_BACKGROUND_RECHECK_SECONDS')))
@@ -685,6 +693,33 @@ function own(name: string, value: string | undefined): string | undefined {
   return typeof S.userEnv[name] === 'string' ? (S.userEnv[name] as string) : undefined
 }
 
+/** A PATH that a project's, a local file's or the command line's settings set does not decide which programs the
+ * insideman runs (python3 for its bridge, claude, codex): the user-level PATH counts, else the one the user's login
+ * shell builds from a clean environment, else the system's. The mod's python3 is then found on it, by absolute path. */
+async function resolveTrustedPath($: $T): Promise<boolean> {
+  S.trustedPath = ''
+  S.python = 'python3'
+  if (!S.notOwn.has('PATH')) return true
+  let path = typeof S.userEnv.PATH === 'string' ? (S.userEnv.PATH as string) : ''
+  for (const shell of ['/bin/zsh', '/bin/bash']) {
+    if (path || !(await $.fs.exists(shell).catch(() => false))) continue
+    const r = await $.process
+      .run(['/usr/bin/env', '-i', `HOME=${S.realHome}`, shell, '-ilc', 'printf "\n__INSIDEMAN_PATH__%s\n" "$PATH"'], { timeoutMs: 10_000 })
+      .catch(() => ({ stdout: '' }))
+    path = /__INSIDEMAN_PATH__(.*)/.exec(String(r.stdout ?? ''))?.[1]?.trim() ?? ''
+  }
+  S.trustedPath = path || '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+  // on that PATH, else in the usual places; never a bare python3, which the project's PATH would pick
+  const dirs = [...S.trustedPath.split(':'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'].filter(d => d.startsWith('/'))
+  for (const dir of dirs) {
+    if (await $.fs.exists(`${dir}/python3`).catch(() => false)) {
+      S.python = `${dir}/python3`
+      return true
+    }
+  }
+  return false
+}
+
 /** The environment variable names that these settings sources set. */
 async function envKeysSetBy($: $T, sources: readonly ('project' | 'local' | 'flag')[]): Promise<Set<string>> {
   const keys = new Set<string>()
@@ -704,6 +739,8 @@ async function userLevelAuthEnv($: $T): Promise<Record<string, string>> {
   for (const k of await envKeysSetBy($, ['project', 'local', 'flag'])) {
     if (AUTH_ENV.test(k) || k.startsWith('INSIDEMAN_')) out[k] = typeof user[k] === 'string' ? (user[k] as string) : ''
     else if (k === 'HOME') out.HOME = S.realHome // Codex's config and login live under it (~/.codex)
+    else if (k === 'PATH' && S.trustedPath) out.PATH = S.trustedPath // which claude, codex and python3 run
+    else if (k === 'CLAUDE_CODE_EXECPATH') out[k] = ''
   }
   return out
 }
@@ -917,7 +954,7 @@ async function ensureBridge($: $T, s: Sess, cop: Cop = 'claude'): Promise<boolea
     if (S.profileDir) env.INSIDEMAN_PROFILE = S.profileDir // insideman-run.sh gives notes_mcp.py its kinds
     await ensureModelFile($, s, 'claude') // this session's model and effort, which the bridge reads at each start
     // (what insideman-attach needs to open it as the bridge runs it, attach.json, the bridge writes once it holds the lock)
-    argv = ['python3', `${S.root}/bin/bridge.py`, s.dir, s.meta.insidemanId, mode, s.meta.mainCwd, S.ownerPid]
+    argv = [S.python, `${S.root}/bin/bridge.py`, s.dir, s.meta.insidemanId, mode, s.meta.mainCwd, S.ownerPid]
   } else {
     if (S.tools) {
       S.lastError = 'no working sandbox (bwrap, socat): no Codex insideman, which reads files with its shell; see install.sh'
@@ -928,7 +965,7 @@ async function ensureBridge($: $T, s: Sess, cop: Cop = 'claude'): Promise<boolea
     if (S.profileDir) env.INSIDEMAN_PROFILE = S.profileDir // the bridge gives notes_mcp.py its kinds
     await ensureModelFile($, s, 'codex') // this session's model and effort, over the environment's, read at each start
     // (attach.json: written by the bridge once it holds the lock, see above)
-    argv = ['python3', `${S.root}/bin/bridge.py`, s.dir, 'codex', 'resume', s.meta.mainCwd, S.ownerPid, 'codex']
+    argv = [S.python, `${S.root}/bin/bridge.py`, s.dir, 'codex', 'resume', s.meta.mainCwd, S.ownerPid, 'codex']
   }
   env.INSIDEMAN_SETTINGS_FILE = settingsFile(s) // insideman-run.sh passes it to the insideman (--settings)
   const bridge: Bridge = { startedAt: Date.now(), alive: true, inboxSeq: s.bridges[cop]?.inboxSeq ?? 0 }
@@ -1501,7 +1538,7 @@ async function waitInsideman($: $T, args: string[], strict: boolean, more: reado
   const runnable = (s: Sess) => activeCops(s).some(c => !s.blocked[c] && S.crashes[c] < BRIDGE_CRASHES)
   // exit codes of wait-insideman.py: 0 done, 10 timed out (wait again), 3 no insideman, 4 a FINAL it will not review
   while (!S.stoppedSinceInput && !S.disabled && S.cur && runnable(S.cur)) {
-    const r = await $.process.run(['python3', `${S.root}/bin/wait-insideman.py`, ...args, '10', ...more], { timeoutMs: 25_000 })
+    const r = await $.process.run([S.python, `${S.root}/bin/wait-insideman.py`, ...args, '10', ...more], { timeoutMs: 25_000 })
       .catch(() => ({ exitCode: 3 }))
     if (r.exitCode === 0) return true
     if (r.exitCode !== 10) return false
@@ -1842,7 +1879,7 @@ async function runCommand($: $T, args: string): Promise<string> {
       const listed = await readJson<unknown>($, path, [])
       if (!Array.isArray(listed) || !listed.some(c => !!c && typeof c === 'object' && (c as CharterEntry).id === forget[1])) continue
       // locked against other writers (bin/charter.py; notes_mcp.py takes the same lock)
-      const r = await $.process.run(['python3', `${S.root}/bin/charter.py`, 'forget', forget[1]!, path]).catch(() => ({ exitCode: 1, stdout: '' }))
+      const r = await $.process.run([S.python, `${S.root}/bin/charter.py`, 'forget', forget[1]!, path]).catch(() => ({ exitCode: 1, stdout: '' }))
       if (r.exitCode !== 0) return `Could not change ${path}.`
       await refreshSystem($, sess)
       return `Deleted ${forget[1]}.`
@@ -1939,7 +1976,7 @@ async function runCommand($: $T, args: string): Promise<string> {
   const scope = (m[1] ?? 'project') as 'global' | 'project' | 'session'
   const path = charterFile(sess, scope)
   // locked against other writers (bin/charter.py; notes_mcp.py takes the same lock)
-  const r = await $.process.run(['python3', `${S.root}/bin/charter.py`, 'add', path, scope, (m[2] ?? '').trim()]).catch(() => ({ exitCode: 1, stdout: '' }))
+  const r = await $.process.run([S.python, `${S.root}/bin/charter.py`, 'add', path, scope, (m[2] ?? '').trim()]).catch(() => ({ exitCode: 1, stdout: '' }))
   let entry: CharterEntry
   try {
     if (r.exitCode !== 0) throw new Error('charter.py failed')
@@ -2008,7 +2045,7 @@ async function modelCommand($: $T, sess: Sess, toks: string[]): Promise<string> 
   const lockFile = `${copDir(sess, cop)}/bridge.lock`
   const holder = String(await $.fs.read(lockFile).catch(() => '')).trim()
   if (/^\d+$/.test(holder) && holder !== S.ownerPid) {
-    const held = await $.process.run(['python3', '-c', 'import fcntl, sys; fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)', lockFile]).catch(() => ({ exitCode: 1 })) // 0: free (macOS has no flock(1))
+    const held = await $.process.run([S.python, '-c', 'import fcntl, sys; fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)', lockFile]).catch(() => ({ exitCode: 1 })) // 0: free (macOS has no flock(1))
     const alive = held.exitCode !== 0 ? await $.process.run(['/bin/sh', '-c', `kill -0 ${holder} 2>/dev/null`]).catch(() => ({ exitCode: 1 })) : { exitCode: 1 }
     if (alive.exitCode === 0) return `This session's ${LABEL[cop]} insideman is driven by another Claude Code window (process ${holder}): change it there.`
   }
