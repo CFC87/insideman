@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "properties": {
+    "notes": {
+      "type": "array",
+      "description": "New notes for the main agent. Empty when nothing meets the bar.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": ["unsupported_claim", "dropped_instruction", "weakened_test", "misread_result", "missed_case", "reply_quality"]
+          },
+          "severity": { "enum": ["concern", "blocker"] },
+          "claim": { "type": "string", "description": "One problem: what the main agent got wrong or missed." },
+          "evidence": { "type": "string", "description": "What you checked yourself: file:line, command and output, the user's words (ledger entry id), or the transcript row." },
+          "about_final_reply": { "type": "boolean", "description": "True when the problem is in what the main agent just told the user." },
+          "reraise_of": { "type": "string", "description": "Id of an earlier note the main agent rebutted, when you raise it again." },
+          "new_evidence": { "type": "string", "description": "Required with reraise_of: the evidence the rebuttal did not answer." }
+        },
+        "required": ["kind", "severity", "claim", "evidence", "about_final_reply"]
+      }
+    },
+    "retract": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Ids of your earlier notes that turned out wrong or no longer apply."
+    },
+    "resolved": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Ids of your earlier notes the main agent has since fixed."
+    },
+    "goal_status": {
+      "enum": ["none", "met", "not_met", "impossible"],
+      "description": "Final reviews with an active goal only; otherwise none."
+    },
+    "goal_reason": { "type": "string", "description": "How you checked the goal, or what is still missing." }
+  },
+  "required": ["notes", "retract", "resolved", "goal_status"]
+}

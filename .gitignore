@@ -1,0 +1,6 @@
+tests/spike/
+tests/e2e/
+replay/runs/
+# written by Claude Code when it loads the mod from this folder
+plugin/.claude-plugin/types/
+__pycache__/

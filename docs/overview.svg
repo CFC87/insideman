@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 500">
+  <style>
+    text { font-family: 'SF Mono', 'JetBrains Mono', 'Cascadia Code', ui-monospace, Menlo, Consolas, monospace; }
+  </style>
+
+  <defs>
+    <pattern id="warm-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="16" cy="16" r="0.9" fill="#ddd6c8"/>
+    </pattern>
+
+    <marker id="arrow-charcoal" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#2b2824"/>
+    </marker>
+    <marker id="arrow-charcoal-start" markerWidth="10" markerHeight="7" refX="1" refY="3.5" orient="auto">
+      <polygon points="10 0, 0 3.5, 10 7" fill="#2b2824"/>
+    </marker>
+    <marker id="arrow-terracotta" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#d97757"/>
+    </marker>
+    <marker id="arrow-sage" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+      <polygon points="0 0, 9 3, 0 6" fill="#4f8a62"/>
+    </marker>
+    <marker id="arrow-sage-start" markerWidth="9" markerHeight="6" refX="1" refY="3" orient="auto">
+      <polygon points="9 0, 0 3, 9 6" fill="#4f8a62"/>
+    </marker>
+    <marker id="arrow-stone" markerWidth="9" markerHeight="6" refX="8" refY="3" orient="auto">
+      <polygon points="0 0, 9 3, 0 6" fill="#78716c"/>
+    </marker>
+    <marker id="arrow-stone-start" markerWidth="9" markerHeight="6" refX="1" refY="3" orient="auto">
+      <polygon points="9 0, 0 3, 9 6" fill="#78716c"/>
+    </marker>
+  </defs>
+
+  <!-- 1. Warm paper card background + subtle dot grid -->
+  <rect x="1" y="1" width="1018" height="498" rx="16" fill="#faf7f0" stroke="#e2dbd0" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1016" height="496" rx="15" fill="url(#warm-grid)"/>
+
+  <!-- 2. Region boundaries -->
+  <!-- Main Session region -->
+  <rect x="218" y="86" width="276" height="304" rx="12" fill="rgba(244, 239, 230, 0.72)" stroke="#a8a29e" stroke-width="1.3" stroke-dasharray="7,4"/>
+  <text x="232" y="104" fill="#57534e" font-size="9" font-weight="700" letter-spacing="0.6">MAIN SESSION · CLAUDE CODE + MOD</text>
+
+  <!-- Insideman region -->
+  <rect x="646" y="86" width="344" height="304" rx="12" fill="rgba(217, 119, 87, 0.06)" stroke="#d97757" stroke-width="1.3" stroke-dasharray="7,4"/>
+  <text x="660" y="104" fill="#c25e3e" font-size="9" font-weight="700" letter-spacing="0.6">INSIDEMAN · RESIDENT ISOLATED SANDBOX</text>
+
+  <!-- 3. Connection arrows -->
+  <!-- You <-> Main Agent -->
+  <line x1="154" y1="158" x2="238" y2="158" stroke="#2b2824" stroke-width="1.6" marker-start="url(#arrow-charcoal-start)" marker-end="url(#arrow-charcoal)"/>
+  <text x="196" y="148" fill="#2b2824" font-size="8" font-weight="600" text-anchor="middle">prompts</text>
+  <text x="196" y="172" fill="#78716c" font-size="8" text-anchor="middle">replies</text>
+
+  <!-- Main Agent <-> Hooks & Filter -->
+  <line x1="356" y1="196" x2="356" y2="228" stroke="#78716c" stroke-width="1.4" marker-start="url(#arrow-stone-start)" marker-end="url(#arrow-stone)"/>
+  <text x="366" y="215" fill="#78716c" font-size="7.5">rows / hidden reminders</text>
+
+  <!-- Hooks & Filter <-> Ledger & Charter -->
+  <line x1="356" y1="294" x2="356" y2="322" stroke="#78716c" stroke-width="1.4" marker-start="url(#arrow-stone-start)" marker-end="url(#arrow-stone)"/>
+
+  <!-- FULL LIVE CONTEXT: Main Session -> Insideman -->
+  <line x1="474" y1="158" x2="666" y2="158" stroke="#2b2824" stroke-width="2.2" marker-end="url(#arrow-charcoal)"/>
+  <rect x="506" y="122" width="128" height="20" rx="10" fill="#2b2824"/>
+  <text x="570" y="135" fill="#faf7f0" font-size="8.2" font-weight="700" text-anchor="middle" letter-spacing="0.5">FULL LIVE CONTEXT</text>
+  <text x="570" y="151" fill="#57534e" font-size="7.5" text-anchor="middle">prompts · thinking · tools</text>
+  <text x="570" y="173" fill="#57534e" font-size="7.5" text-anchor="middle">outputs · compactions · FINAL</text>
+
+  <!-- EVIDENCE-BACKED NOTES: Notes MCP -> Hooks & Filter -->
+  <line x1="668" y1="262" x2="474" y2="262" stroke="#d97757" stroke-width="2.2" marker-end="url(#arrow-terracotta)"/>
+  <rect x="498" y="232" width="144" height="20" rx="10" fill="#d97757"/>
+  <text x="570" y="245" fill="#ffffff" font-size="8" font-weight="700" text-anchor="middle" letter-spacing="0.4">EVIDENCE-BACKED NOTES</text>
+  <text x="570" y="276" fill="#a85236" font-size="7.5" font-weight="500" text-anchor="middle">fix or rebut · wake / hold stop</text>
+
+  <!-- Reviewer -> Notes MCP -->
+  <line x1="737" y1="196" x2="737" y2="228" stroke="#d97757" stroke-width="1.5" marker-end="url(#arrow-terracotta)"/>
+  <!-- Reviewer <-> Verify Sandbox -->
+  <line x1="897" y1="196" x2="897" y2="228" stroke="#4f8a62" stroke-width="1.5" marker-start="url(#arrow-sage-start)" marker-end="url(#arrow-sage)"/>
+
+  <!-- Private channel: You <-> Direct Channel -->
+  <path d="M 92 224 L 92 420 L 818 420 L 818 372" fill="none" stroke="#4f8a62" stroke-width="1.5" stroke-dasharray="5,4" marker-start="url(#arrow-sage-start)" marker-end="url(#arrow-sage)"/>
+  <rect x="248" y="409" width="384" height="20" rx="10" fill="#eef5f0" stroke="#c3dccb" stroke-width="1"/>
+  <text x="440" y="422" fill="#3a6b4b" font-size="8" font-weight="600" text-anchor="middle">private channel: /insideman &lt;text&gt; · /insideman goal  (hidden from main agent)</text>
+
+  <!-- 4 & 5. Component boxes -->
+  <!-- Actor: You -->
+  <rect x="32" y="122" width="120" height="100" rx="10" fill="#ffffff" stroke="#2b2824" stroke-width="1.6"/>
+  <rect x="32" y="122" width="120" height="18" rx="10" fill="#2b2824"/>
+  <rect x="32" y="132" width="120" height="8" fill="#2b2824"/>
+  <circle cx="44" cy="131" r="2.8" fill="#d97757"/>
+  <circle cx="54" cy="131" r="2.8" fill="#e5a94c"/>
+  <circle cx="64" cy="131" r="2.8" fill="#cfc5b4"/>
+  <text x="92" y="160" fill="#2b2824" font-size="12" font-weight="700" text-anchor="middle">You</text>
+  <text x="92" y="178" fill="#78716c" font-size="8.5" text-anchor="middle">prompts &amp; rules</text>
+  <text x="92" y="192" fill="#78716c" font-size="8.5" text-anchor="middle">/insideman</text>
+  <text x="92" y="206" fill="#78716c" font-size="8.5" text-anchor="middle">/insideman goal</text>
+
+  <!-- Main Agent -->
+  <rect x="240" y="122" width="232" height="72" rx="8" fill="#ffffff" stroke="#2b2824" stroke-width="1.6"/>
+  <text x="356" y="146" fill="#2b2824" font-size="11.5" font-weight="700" text-anchor="middle">Main Agent</text>
+  <text x="356" y="163" fill="#57534e" font-size="8.5" text-anchor="middle">Edits code, runs tools, replies</text>
+  <text x="356" y="177" fill="#78716c" font-size="8" text-anchor="middle">Answers notes: fixed / rebut</text>
+
+  <!-- Mod Hooks & Note Filter -->
+  <rect x="240" y="230" width="232" height="62" rx="8" fill="#ffffff" stroke="#d9933c" stroke-width="1.6"/>
+  <text x="356" y="254" fill="#2b2824" font-size="11" font-weight="700" text-anchor="middle">Mod Hooks &amp; Note Filter</text>
+  <text x="356" y="270" fill="#57534e" font-size="8.5" text-anchor="middle">session.append · turn.step · Stop</text>
+  <text x="356" y="283" fill="#a16720" font-size="8" text-anchor="middle">dedupe · evidence check · wake</text>
+
+  <!-- Ledger & Charter -->
+  <rect x="240" y="324" width="232" height="48" rx="8" fill="#ffffff" stroke="#a8a29e" stroke-width="1.4"/>
+  <text x="356" y="345" fill="#2b2824" font-size="10.5" font-weight="700" text-anchor="middle">Ledger &amp; Charter</text>
+  <text x="356" y="360" fill="#78716c" font-size="8" text-anchor="middle">Verbatim user words · standing rules</text>
+
+  <!-- Insideman Hero Card (matches logo charcoal + terracotta!) -->
+  <rect x="668" y="122" width="300" height="72" rx="8" fill="#2b2824" stroke="#2b2824" stroke-width="1.6"/>
+  <rect x="668" y="122" width="300" height="5" rx="2.5" fill="#d97757"/>
+  <text x="818" y="147" fill="#faf7f0" font-size="11.5" font-weight="700" text-anchor="middle">Insideman (Codex · Claude · Both)</text>
+  <text x="818" y="164" fill="#e7e1d6" font-size="8.5" text-anchor="middle">Long-lived session · quiet by default</text>
+  <text x="818" y="178" fill="#b8afa2" font-size="8" text-anchor="middle">6 verifiable failure modes only — no nits</text>
+
+  <!-- Notes MCP -->
+  <rect x="668" y="230" width="138" height="62" rx="8" fill="#ffffff" stroke="#d97757" stroke-width="1.6"/>
+  <text x="737" y="252" fill="#2b2824" font-size="10.5" font-weight="700" text-anchor="middle">Notes MCP</text>
+  <text x="737" y="267" fill="#c25e3e" font-size="8" font-weight="600" text-anchor="middle">send_note</text>
+  <text x="737" y="280" fill="#78716c" font-size="8" text-anchor="middle">final_review_done</text>
+
+  <!-- Verify Sandbox -->
+  <rect x="826" y="230" width="142" height="62" rx="8" fill="#ffffff" stroke="#4f8a62" stroke-width="1.6"/>
+  <text x="897" y="252" fill="#2b2824" font-size="10.5" font-weight="700" text-anchor="middle">Verify Sandbox</text>
+  <text x="897" y="267" fill="#3a6b4b" font-size="8" font-weight="600" text-anchor="middle">git diff · files · logs</text>
+  <text x="897" y="280" fill="#78716c" font-size="8" text-anchor="middle">read-only · no web</text>
+
+  <!-- Direct Channel & Permit Gate -->
+  <rect x="668" y="324" width="300" height="48" rx="8" fill="#ffffff" stroke="#d9933c" stroke-width="1.5"/>
+  <text x="818" y="345" fill="#2b2824" font-size="10.5" font-weight="700" text-anchor="middle">Direct Channel &amp; Permit Gate</text>
+  <text x="818" y="360" fill="#78716c" font-size="8" text-anchor="middle">reply_to_user · verbatim remember_instruction</text>
+
+  <!-- 6. Legend -->
+  <g transform="translate(32, 468)">
+    <circle cx="6" cy="-3" r="4" fill="#2b2824"/>
+    <text x="16" y="0" fill="#57534e" font-size="8.5" font-weight="500">Main Session &amp; Live Context</text>
+
+    <circle cx="196" cy="-3" r="4" fill="#d97757"/>
+    <text x="206" y="0" fill="#57534e" font-size="8.5" font-weight="500">Insideman &amp; Evidence Notes</text>
+
+    <circle cx="386" cy="-3" r="4" fill="#d9933c"/>
+    <text x="396" y="0" fill="#57534e" font-size="8.5" font-weight="500">Hooks, Filter &amp; Permit Gate</text>
+
+    <circle cx="582" cy="-3" r="4" fill="#4f8a62"/>
+    <text x="592" y="0" fill="#57534e" font-size="8.5" font-weight="500">Read-Only Verification &amp; Private Channel</text>
+  </g>
+
+  <!-- 7. Title block -->
+  <text x="32" y="38" fill="#2b2824" font-size="16" font-weight="700">insideman — Resident Verification Loop</text>
+  <text x="32" y="57" fill="#78716c" font-size="10">The second agent reads the main agent's full live context and independently verifies claims before speaking.</text>
+</svg>

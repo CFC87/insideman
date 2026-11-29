@@ -1,0 +1,19 @@
+{
+  "name": "insideman",
+  "version": "0.1.0",
+  "description": "Your inside man in every Claude Code session: a second agent that watches the main agent for you and calls out what it gets wrong",
+  "author": {
+    "name": "Fanchao Chen",
+    "url": "https://github.com/CFC87"
+  },
+  "homepage": "https://github.com/CFC87/insideman",
+  "repository": "https://github.com/CFC87/insideman",
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "code-review",
+    "agent",
+    "reviewer"
+  ]
+}

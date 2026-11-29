@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# Opens an insideman's session in this terminal, so the user can talk to it directly.
+#
+#   insideman-attach                       list the sessions that have an insideman, newest first
+#   insideman-attach <id or prefix>        open that main session's insideman (as /insideman attach prints it)
+#   insideman-attach <id or prefix> codex  open its Codex insideman instead (codex resume, with the same settings)
+#
+# The resident insideman is paused first: this script writes its pid to state/attached (a bridge the mod starts
+# meanwhile waits for it to go), stops the running bridge, and takes the session lock once the insideman has finished
+# its current turn and exited. The main session's activity waits in the inbox. On exit the marker goes, the lock is
+# released, and the mod's bridge resumes the same insideman session.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+base=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/insideman/sessions
+
+if [ $# -eq 0 ]; then
+  echo "Sessions with an insideman (newest first):"
+  for d in $(ls -td "$base"/*/ 2>/dev/null | head -15); do
+    python3 - "$d" <<'PY'
+import json, os, sys, time
+d = sys.argv[1].rstrip("/")
+try:
+    m = json.load(open(os.path.join(d, "state", "meta.json")))
+except (OSError, ValueError):
+    sys.exit(0)
+t = time.strftime("%m-%d %H:%M", time.localtime(os.path.getmtime(os.path.join(d, "state", "meta.json"))))
+print(f"  {os.path.basename(d)[:8]}  {t}  {m.get('mainCwd', '')}")
+PY
+  done
+  echo "Open one with: insideman-attach <id prefix>"
+  exit 0
+fi
+
+matches=("$base"/"$1"*)
+[ -d "${matches[0]}" ] || { echo "no insideman session starts with $1"; exit 1; }
+[ ${#matches[@]} -eq 1 ] || { echo "$1 matches ${#matches[@]} sessions; give more of the id"; exit 1; }
+dir=${matches[0]}
+state=$dir/state
+# the insideman to open when none is named: as the mod picks it (/insideman use, else INSIDEMAN_BACKENDS from the
+# shell or ~/.claude/settings.json, else codex): the Claude one when it is in use
+read -r insideman_id started default_backend main_cwd < <(python3 -c '
+import json, os, sys
+m = json.load(open(sys.argv[1]))
+env = os.environ.get("INSIDEMAN_BACKENDS")
+if env is None:
+    try:
+        cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+        env = json.load(open(os.path.join(cfg, "settings.json"))).get("env", {}).get("INSIDEMAN_BACKENDS")
+    except (OSError, ValueError, AttributeError):
+        env = None
+b = [x.strip().lower() for x in str(env or "").split(",") if x.strip()]
+chosen = m.get("insidemen") or (["claude", "codex"] if "both" in b else [x for x in ("claude", "codex") if x in b]) or ["codex"]
+print(m["insidemanId"], int(bool(m.get("started"))), "claude" if "claude" in chosen else "codex", m["mainCwd"])' "$state/meta.json")
+backend=${2:-$default_backend}
+# the session's own model and effort for the insideman (/insideman model, state[/codex]/model.json), as its bridge uses them
+model_from_choice() {  # model_from_choice <model variable> <effort variable>
+  [ -f "$state/model.json" ] || return 0
+  eval "$(python3 - "$state/model.json" "$1" "$2" <<'PY'
+import json, re, shlex, sys
+m = json.load(open(sys.argv[1]))
+for key, var in (("model", sys.argv[2]), ("effort", sys.argv[3])):
+    v = m.get(key)
+    if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,255}", v):
+        print(f"export {var}={shlex.quote(v)}")
+PY
+)"
+}
+if [ "$backend" = codex ]; then
+  state=$dir/state/codex
+  [ -f "$state/thread.json" ] || { echo "This session's Codex insideman has no thread yet (/insideman use codex, then it starts with the next activity)."; exit 1; }
+  insideman_id=codex  # its bridge runs as: bridge.py <dir> codex ...
+elif [ "$backend" != claude ]; then
+  echo "unknown insideman $backend (claude or codex)"; exit 2
+fi
+# the Claude insideman's settings, where the mod keeps every session's (a folder the insideman may not read): checked
+# before anything is paused, and never run without them (they carry its sandbox and the credential rules)
+if [ "$backend" = claude ]; then
+  settings_file=$(dirname "$base")/settings/$(basename "$dir").json
+  if [ ! -s "$settings_file" ]; then
+    echo "This session's insideman settings are not written yet: open the session in Claude Code once (claude --resume), then attach."
+    exit 1
+  fi
+  export INSIDEMAN_SETTINGS_FILE=$settings_file
+fi
+[ "$started" = 1 ] || [ "$backend" = codex ] || { echo "This insideman has not started yet: it starts with the main session's first activity."; exit 1; }
+
+if [ -f "$state/attached" ] && kill -0 "$(cat "$state/attached")" 2>/dev/null; then
+  echo "This insideman is already open in another terminal (process $(cat "$state/attached"))."; exit 1
+fi
+# state/attached first: a bridge the mod starts from now on waits until it is gone
+echo $$ > "$state/attached"
+trap 'rm -f "$state/attached"' EXIT
+exec 9>>"$state/bridge.lock"
+if pids=$(pgrep -f "bridge.py $dir $insideman_id " 2>/dev/null); then
+  echo "Pausing the resident insideman (it finishes its current turn first, up to 30 s)…"
+  kill -TERM $pids 2>/dev/null || true
+fi
+# the lock is free once the insideman process itself has exited. flock(1) is util-linux, which macOS lacks: python3's
+# fcntl.flock takes the same lock (the bridge's) on fd 9, and it stays with this shell's open file after python exits
+lock_bridge() {
+  if command -v flock >/dev/null; then flock -w 120 9; return; fi
+  python3 -c 'import fcntl, sys, time
+end = time.time() + 120
+while True:
+    try:
+        fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        sys.exit(0)
+    except OSError:
+        if time.time() > end: sys.exit(1)
+        time.sleep(0.5)'
+}
+lock_bridge || { echo "The insideman did not stop within 2 minutes; try again later."; exit 1; }
+# nothing is kept from this terminal: a permit the stopped bridge left open is void (its token is in the history)
+printf '{"until": 0}' > "$state/remember-grant.json" 2>/dev/null || true
+
+if [ "$backend" = codex ]; then
+  # as the bridge runs it: the profile's note kinds, the Codex model and effort the mod gave it (state/codex/attach.json)
+  if [ -f "$state/attach.json" ]; then
+    eval "$(python3 - "$state/attach.json" <<'PY'
+import json, shlex, sys
+a = json.load(open(sys.argv[1]))
+for k, v in (("INSIDEMAN_PROFILE", a.get("profile")), ("INSIDEMAN_CODEX_MODEL", a.get("model")),
+             ("INSIDEMAN_CODEX_EFFORT", a.get("effort")), ("INSIDEMAN_CODEX_BIN", a.get("codexBin"))):
+    if v:
+        print(f"export {k}={shlex.quote(v)}")
+# web search as the resident insideman runs it, on or off: the setting of the attach terminal does not decide
+print("export INSIDEMAN_WEB_SEARCH=1" if a.get("webSearch") == "1" else "unset INSIDEMAN_WEB_SEARCH")
+PY
+)"
+  fi
+  model_from_choice INSIDEMAN_CODEX_MODEL INSIDEMAN_CODEX_EFFORT
+  profile_json=""
+  [ -n "${INSIDEMAN_PROFILE:-}" ] && [ -f "$INSIDEMAN_PROFILE/profile.json" ] && profile_json=$INSIDEMAN_PROFILE/profile.json
+  echo "Opening the Codex insideman of main session $(basename "$dir"). Exit (/exit) to put it back to work."
+  set +e
+  python3 "$here/codex_insideman.py" attach "$dir" "$main_cwd" "$profile_json"
+  code=$?
+  set -e
+  rm -f "$state/attached"
+  echo "The Codex insideman is resident again; the main session's activity that waited goes to it now."
+  echo "(To open it again, run insideman-attach again, not the codex resume line above: that one lacks its settings.)"
+  exit $code
+fi
+# as the bridge runs it: the profile (its note kinds), the claude binary, the tools, and the model and effort the
+# environment gave the main session (state/attach.json); the session's own choice goes over them (model_from_choice)
+if [ -f "$state/attach.json" ]; then
+  eval "$(python3 - "$state/attach.json" <<'PY'
+import json, shlex, sys
+a = json.load(open(sys.argv[1]))
+for k, v in (("INSIDEMAN_PROFILE", a.get("profile")), ("INSIDEMAN_CLAUDE_BIN", a.get("claudeBin")), ("INSIDEMAN_TOOLS", a.get("tools")),
+             ("INSIDEMAN_MODEL", a.get("model")), ("INSIDEMAN_EFFORT", a.get("effort"))):
+    if v:
+        print(f"export {k}={shlex.quote(v)}")
+# web search as the resident insideman runs it, on or off: the setting of the attach terminal does not decide
+print("export INSIDEMAN_WEB_SEARCH=1" if a.get("webSearch") == "1" else "unset INSIDEMAN_WEB_SEARCH")
+PY
+)"
+fi
+model_from_choice INSIDEMAN_MODEL INSIDEMAN_EFFORT
+attach_sys=$state/system-attach.md
+cat "$state/system.md" "$here/../prompts/io-attach.md" > "$attach_sys"
+# the same tools as the resident insideman: no Bash where the sandbox cannot confine it (the mod's probe)
+if [ -z "${INSIDEMAN_TOOLS:-}" ] && ! { [ "$(uname -s)" = Darwin ] || { command -v bwrap >/dev/null && command -v socat >/dev/null &&
+       bwrap --ro-bind / / --dev /dev --unshare-user --unshare-net true 2>/dev/null; }; }; then
+  export INSIDEMAN_TOOLS=Read  # (Edit and Write are refused under ~/.claude)
+  [ "${INSIDEMAN_WEB_SEARCH:-}" = 1 ] && export INSIDEMAN_TOOLS=Read,WebSearch
+  echo "No working sandbox: the insideman runs without Bash, as it does when resident."
+fi
+# Claude Code asks once whether to trust a folder; trust is inherited from a trusted parent folder
+if ! python3 - "$dir/work" <<'PY'
+import json, os, sys
+cfg = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~"), ".claude.json")
+try:
+    projects = json.load(open(cfg)).get("projects", {})
+except (OSError, ValueError):
+    sys.exit(1)
+p = os.path.realpath(sys.argv[1])
+while True:
+    if projects.get(p, {}).get("hasTrustDialogAccepted"):
+        sys.exit(0)
+    if p == os.path.dirname(p):
+        sys.exit(1)
+    p = os.path.dirname(p)
+PY
+then
+  echo "Claude Code will ask whether to trust the insideman's folder: choose \"Yes, I trust this folder\"."
+  echo "(To be asked only once for every session: run claude once in ${base%/sessions} and trust it.)"
+fi
+echo "Opening insideman $insideman_id for main session $(basename "$dir"). Exit (/exit) to put it back to work."
+set +e
+INSIDEMAN_INTERACTIVE=1 INSIDEMAN_SYSTEM_FILE="$attach_sys" "$here/insideman-run.sh" "$dir" "$insideman_id" resume "$main_cwd"
+code=$?
+set -e
+rm -f "$state/attached"
+echo "The insideman is resident again; the main session's activity that waited goes to it now."
+echo "(To open it again, run insideman-attach again, not the claude --resume line above: that one lacks its settings.)"
+exit $code
