@@ -399,7 +399,8 @@ async function init($: $T, isInteractive: boolean): Promise<void> {
   S.ownerPid = String(pid.stdout ?? '').trim().replace(/\D/g, '') || String(Date.now())
   const probe = await $.process
     // the sandbox works: Seatbelt on macOS; on Linux bwrap and socat, and bwrap allowed user namespaces
-    .run(['/bin/sh', '-c', SANDBOX_PROBE])
+    // with the trusted PATH when a settings file set PATH: uname, bwrap and socat come from it (resolveTrustedPath)
+    .run(['/bin/sh', '-c', S.trustedPath ? `PATH='${S.trustedPath.replace(/'/g, `'\\''`)}'; export PATH; ${SANDBOX_PROBE}` : SANDBOX_PROBE])
     .catch(() => ({ exitCode: 1 }))
   // web search is off unless INSIDEMAN_WEB_SEARCH=1: a query is a way out for what the insideman has read
   S.webSearch = (own('INSIDEMAN_WEB_SEARCH', await $.env.get('INSIDEMAN_WEB_SEARCH'))) === '1'
