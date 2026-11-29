@@ -163,6 +163,7 @@ const S = {
   notOwn: new Set<string>(), // environment variables a project's, a local file's or the command line's settings set
   userEnv: {} as Record<string, unknown>, // the env of the user's and the organization's settings
   trustedPath: '', // PATH to run with when a project's, a local file's or the command line's settings set PATH
+  loginShell: '', // the account's login shell (password database), whose PATH counts when a settings file set PATH
   python: 'python3', // the python3 the mod starts (an absolute path when PATH was set by such a file)
   googleCredentials: '', // the key file GOOGLE_APPLICATION_CREDENTIALS names (trusted value): denied to the insideman
   oldScanFailed: false, // the sessions folder could not be listed (emptyOldSettings): Bash is denied all of it
@@ -313,11 +314,20 @@ async function init($: $T, isInteractive: boolean): Promise<void> {
   // The account's own home folder (password database), and the HOME and CLAUDE_CONFIG_DIR that count: a project's, a
   // local file's or the command line's settings may set either, and must not move the insideman's records (the charter
   // it is told to follow, the user's /insideman messages, the authentication it copies) into a folder they choose.
-  const pw = await $.process.run(['/bin/sh', '-c', 'eval echo ~$(/usr/bin/id -un)']).catch(() => ({ stdout: '' }))
+  const pw = await cleanSh($, ACCOUNT_LOOKUP).catch(() => ({ stdout: '' }))
+  const [pwHome = '', pwShell = ''] = String(pw.stdout ?? '').split('\n').map(x => x.trim())
+  S.loginShell = pwShell.startsWith('/') ? pwShell : ''
   const notOwn = S.notOwn
   const userEnv = S.userEnv
   const envHome = (await $.env.get('HOME')) ?? ''
-  S.realHome = String(pw.stdout ?? '').trim() || envHome
+  const userHome = typeof userEnv.HOME === 'string' ? (userEnv.HOME as string) : ''
+  S.realHome = (pwHome.startsWith('/') ? pwHome : '') || (notOwn.has('HOME') ? userHome : envHome)
+  if (!S.realHome) {
+    // a settings file set HOME and the account's home folder could not be found: the records would go where it says
+    S.active = false
+    for (const l of logLines(`insideman: ${'a project, local or command-line settings file sets HOME and the account home folder was not found: the insideman is off'}`)) $.ui.log(l)
+    return
+  }
   const home = notOwn.has('HOME') ? S.realHome : envHome
   // a folder variable that counts: the user-level one where such a file set it, else the environment's; no trailing /
   // (the engine wants each variable a module reads named literally at the call)
@@ -333,7 +343,7 @@ async function init($: $T, isInteractive: boolean): Promise<void> {
   if (!(await resolveTrustedPath($))) {
     // a settings file set PATH and no python3 outside it was found: running the bridge would run whatever it names
     S.active = false
-    log($, 'a project, local or command-line settings file sets PATH and no python3 was found outside it: the insideman is off')
+    for (const l of logLines(`insideman: ${'a project, local or command-line settings file sets PATH and no python3 was found outside it: the insideman is off'}`)) $.ui.log(l)
     return
   }
   await emptyOldSettings($).catch(() => undefined)
@@ -395,12 +405,13 @@ async function init($: $T, isInteractive: boolean): Promise<void> {
     io = io.replace('run the tests yourself where that does not compete with the main agent\'s own runs, ', '')
   S.rules = String(await $.fs.read(judging)).trim() + '\n\n' + io.trim()
   S.protocol = String(await $.fs.read(protocol))
-  const pid = await $.process.run(['/bin/sh', '-c', 'echo $PPID']).catch(() => ({ stdout: '' }))
+  const pid = await cleanSh($, 'echo $PPID').catch(() => ({ stdout: '' })) // env execs sh: its parent is this process
   S.ownerPid = String(pid.stdout ?? '').trim().replace(/\D/g, '') || String(Date.now())
+  const envPath = (await $.env.get('PATH')) ?? ''
   const probe = await $.process
     // the sandbox works: Seatbelt on macOS; on Linux bwrap and socat, and bwrap allowed user namespaces
     // with the trusted PATH when a settings file set PATH: uname, bwrap and socat come from it (resolveTrustedPath)
-    .run(['/bin/sh', '-c', S.trustedPath ? `PATH='${S.trustedPath.replace(/'/g, `'\\''`)}'; export PATH; ${SANDBOX_PROBE}` : SANDBOX_PROBE])
+    .run(['/usr/bin/env', '-i', `PATH=${S.trustedPath || envPath || '/usr/bin:/bin'}`, '/bin/sh', '-c', SANDBOX_PROBE])
     .catch(() => ({ exitCode: 1 }))
   // web search is off unless INSIDEMAN_WEB_SEARCH=1: a query is a way out for what the insideman has read
   S.webSearch = (own('INSIDEMAN_WEB_SEARCH', await $.env.get('INSIDEMAN_WEB_SEARCH'))) === '1'
@@ -694,6 +705,13 @@ function own(name: string, value: string | undefined): string | undefined {
   return typeof S.userEnv[name] === 'string' ? (S.userEnv[name] as string) : undefined
 }
 
+// the account's home folder and login shell, from the password database (getent; dscl on macOS)
+const ACCOUNT_LOOKUP = 'u=$(id -un); eval h=~$u; s=$( (getent passwd "$u" 2>/dev/null || grep "^$u:" /etc/passwd 2>/dev/null) | cut -d: -f7); [ -n "$s" ] || s=$(dscl . -read "/Users/$u" UserShell 2>/dev/null | sed "s/^UserShell: //"); printf "%s\\n%s\\n" "$h" "$s"'
+
+/** A small /bin/sh command in an empty environment with a system PATH: nothing a settings file exported (HOME, a
+ * shell function named like a builtin, ...) changes what it prints. */
+const cleanSh = ($: $T, cmd: string) => $.process.run(['/usr/bin/env', '-i', 'PATH=/usr/bin:/bin:/usr/sbin:/sbin', '/bin/sh', '-c', cmd])
+
 /** A PATH that a project's, a local file's or the command line's settings set does not decide which programs the
  * insideman runs (python3 for its bridge, claude, codex): the user-level PATH counts, else the one the user's login
  * shell builds from a clean environment, else the system's. The mod's python3 is then found on it, by absolute path. */
@@ -702,12 +720,13 @@ async function resolveTrustedPath($: $T): Promise<boolean> {
   S.python = 'python3'
   if (!S.notOwn.has('PATH')) return true
   let path = typeof S.userEnv.PATH === 'string' ? (S.userEnv.PATH as string) : ''
-  for (const shell of ['/bin/zsh', '/bin/bash']) {
+  for (const shell of [...new Set([S.loginShell, '/bin/zsh', '/bin/bash'].filter(Boolean))]) {
     if (path || !(await $.fs.exists(shell).catch(() => false))) continue
     const r = await $.process
-      .run(['/usr/bin/env', '-i', `HOME=${S.realHome}`, shell, '-ilc', 'printf "\n__INSIDEMAN_PATH__%s\n" "$PATH"'], { timeoutMs: 10_000 })
+      .run(['/usr/bin/env', '-i', `HOME=${S.realHome}`, shell, '-ilc', 'echo __INSIDEMAN_ENV__; exec /usr/bin/env'], { timeoutMs: 10_000 })
       .catch(() => ({ stdout: '' }))
-    path = /__INSIDEMAN_PATH__(.*)/.exec(String(r.stdout ?? ''))?.[1]?.trim() ?? ''
+    const after = String(r.stdout ?? '').split('__INSIDEMAN_ENV__').pop() ?? ''
+    path = /^PATH=(.*)$/m.exec(after)?.[1]?.trim() ?? ''
   }
   S.trustedPath = path || '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
   // on that PATH, else in the usual places; never a bare python3, which the project's PATH would pick
@@ -2047,7 +2066,7 @@ async function modelCommand($: $T, sess: Sess, toks: string[]): Promise<string> 
   const holder = String(await $.fs.read(lockFile).catch(() => '')).trim()
   if (/^\d+$/.test(holder) && holder !== S.ownerPid) {
     const held = await $.process.run([S.python, '-c', 'import fcntl, sys; fcntl.flock(open(sys.argv[1], "a"), fcntl.LOCK_EX | fcntl.LOCK_NB)', lockFile]).catch(() => ({ exitCode: 1 })) // 0: free (macOS has no flock(1))
-    const alive = held.exitCode !== 0 ? await $.process.run(['/bin/sh', '-c', `kill -0 ${holder} 2>/dev/null`]).catch(() => ({ exitCode: 1 })) : { exitCode: 1 }
+    const alive = held.exitCode !== 0 ? await cleanSh($, `kill -0 ${holder} 2>/dev/null`).catch(() => ({ exitCode: 1 })) : { exitCode: 1 }
     if (alive.exitCode === 0) return `This session's ${LABEL[cop]} insideman is driven by another Claude Code window (process ${holder}): change it there.`
   }
   const before = modelOf(sess, cop)
@@ -2093,7 +2112,7 @@ async function attachedPid($: $T, sess: Sess, cop: Cop = 'claude'): Promise<stri
   const raw = await $.fs.read(`${copDir(sess, cop)}/attached`).catch(() => '')
   const pid = String(raw ?? '').trim()
   if (!/^\d+$/.test(pid)) return null
-  const r = await $.process.run(['/bin/sh', '-c', `kill -0 ${pid} 2>/dev/null`]).catch(() => ({ exitCode: 1 }))
+  const r = await cleanSh($, `kill -0 ${pid} 2>/dev/null`).catch(() => ({ exitCode: 1 }))
   return r.exitCode === 0 ? pid : null
 }
 
