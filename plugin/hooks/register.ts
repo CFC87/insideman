@@ -160,6 +160,9 @@ const S = {
   claudeEnv: {} as { model?: string; effort?: string }, // INSIDEMAN_MODEL / _EFFORT (insideman-run.sh reads them; shown in /insideman)
   home: '',
   realHome: '', // the account's home folder (password database), whatever HOME a settings file sets
+  notOwn: new Set<string>(), // environment variables a project's, a local file's or the command line's settings set
+  userEnv: {} as Record<string, unknown>, // the env of the user's and the organization's settings
+  googleCredentials: '', // the key file GOOGLE_APPLICATION_CREDENTIALS names (trusted value): denied to the insideman
   oldScanFailed: false, // the sessions folder could not be listed (emptyOldSettings): Bash is denied all of it
   oldSettings: [] as string[], // copies of the authentication an older version left and that could not be emptied
   codexHome: '', // Codex's config and login folder: CODEX_HOME as user-level settings or the environment give it
@@ -291,9 +294,13 @@ const saveGoal = ($: $T, s: Sess) => writeJson($, `${stateOf(s)}/goal.json`, s.g
 
 async function init($: $T, isInteractive: boolean): Promise<void> {
   S.root = $.plugin.root
-  const child = await $.env.get('INSIDEMAN_CHILD')
-  const off = await $.env.get('INSIDEMAN_OFF')
-  const force = await $.env.get('INSIDEMAN_FORCE')
+  // insideman's own variables (INSIDEMAN_*) count only from the user: a project's, a local file's or the command line's
+  // settings could otherwise switch it off, swap its rules or binary, or turn web search on (own(), userLevelAuthEnv)
+  S.notOwn = await envKeysSetBy($, ['project', 'local', 'flag'])
+  S.userEnv = (await userLevelSettings($)).env
+  const child = own('INSIDEMAN_CHILD', await $.env.get('INSIDEMAN_CHILD'))
+  const off = own('INSIDEMAN_OFF', await $.env.get('INSIDEMAN_OFF'))
+  const force = own('INSIDEMAN_FORCE', await $.env.get('INSIDEMAN_FORCE'))
   S.forced = !isInteractive && force === '1'
   S.active = !child && !off && (isInteractive || S.forced)
   if (!S.active) return
@@ -305,8 +312,8 @@ async function init($: $T, isInteractive: boolean): Promise<void> {
   // local file's or the command line's settings may set either, and must not move the insideman's records (the charter
   // it is told to follow, the user's /insideman messages, the authentication it copies) into a folder they choose.
   const pw = await $.process.run(['python3', '-c', 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)']).catch(() => ({ stdout: '' }))
-  const notOwn = await envKeysSetBy($, ['project', 'local', 'flag'])
-  const userEnv = (await userLevelSettings($)).env
+  const notOwn = S.notOwn
+  const userEnv = S.userEnv
   const envHome = (await $.env.get('HOME')) ?? ''
   S.realHome = String(pw.stdout ?? '').trim() || envHome
   const home = notOwn.has('HOME') ? S.realHome : envHome
@@ -318,21 +325,23 @@ async function init($: $T, isInteractive: boolean): Promise<void> {
     ((notOwn.has(name) ? (typeof userEnv[name] === 'string' ? (userEnv[name] as string) : '') : fromEnv) || '').replace(/\/+$/, '')
   S.cfg = trusted('CLAUDE_CONFIG_DIR', envCfg) || `${home}/.claude`
   S.codexHome = trusted('CODEX_HOME', envCodexHome) || `${home}/.codex` // where Codex keeps its config and login, as it runs
+  const envGoogle = await $.env.get('GOOGLE_APPLICATION_CREDENTIALS')
+  S.googleCredentials = (notOwn.has('GOOGLE_APPLICATION_CREDENTIALS') ? (typeof userEnv.GOOGLE_APPLICATION_CREDENTIALS === 'string' ? (userEnv.GOOGLE_APPLICATION_CREDENTIALS as string) : '') : envGoogle) || ''
   S.base = `${S.cfg}/insideman`
   await emptyOldSettings($).catch(() => undefined)
   // the binary running this session; where the engine does not say (inside a container, say), the one named for the insideman
-  S.claudeBin = (await $.env.get('CLAUDE_CODE_EXECPATH')) || (await $.env.get('INSIDEMAN_CLAUDE_BIN')) || ''
-  S.debug = (await $.env.get('INSIDEMAN_DEBUG')) === '1'
-  S.keepGoing = (await $.env.get('INSIDEMAN_KEEP_GOING')) === '1'
-  const bgRecheck = Number(await $.env.get('INSIDEMAN_BACKGROUND_RECHECK_SECONDS'))
+  S.claudeBin = (await $.env.get('CLAUDE_CODE_EXECPATH')) || (own('INSIDEMAN_CLAUDE_BIN', await $.env.get('INSIDEMAN_CLAUDE_BIN'))) || ''
+  S.debug = (own('INSIDEMAN_DEBUG', await $.env.get('INSIDEMAN_DEBUG'))) === '1'
+  S.keepGoing = (own('INSIDEMAN_KEEP_GOING', await $.env.get('INSIDEMAN_KEEP_GOING'))) === '1'
+  const bgRecheck = Number(own('INSIDEMAN_BACKGROUND_RECHECK_SECONDS', await $.env.get('INSIDEMAN_BACKGROUND_RECHECK_SECONDS')))
   S.bgRecheckMs = Number.isFinite(bgRecheck) && bgRecheck > 0 ? bgRecheck * 1000 : BG_RECHECK_MS_DEFAULT
-  const batch = Number(await $.env.get('INSIDEMAN_BATCH_SECONDS'))
+  const batch = Number(own('INSIDEMAN_BATCH_SECONDS', await $.env.get('INSIDEMAN_BATCH_SECONDS')))
   S.batchMs = Number.isFinite(batch) && batch >= 0 ? batch * 1000 : BATCH_MS_DEFAULT
-  const cadence = { mode: await $.env.get('INSIDEMAN_REVIEW_MODE'), interval: await $.env.get('INSIDEMAN_REVIEW_INTERVAL'), sync: await $.env.get('INSIDEMAN_SYNC_BACKLOG') }
+  const cadence = { mode: own('INSIDEMAN_REVIEW_MODE', await $.env.get('INSIDEMAN_REVIEW_MODE')), interval: own('INSIDEMAN_REVIEW_INTERVAL', await $.env.get('INSIDEMAN_REVIEW_INTERVAL')), sync: own('INSIDEMAN_SYNC_BACKLOG', await $.env.get('INSIDEMAN_SYNC_BACKLOG')) }
   // A profile (INSIDEMAN_PROFILE=<folder>) replaces the judging rules (rules.md for prompts/insideman-system.md),
   // the main agent's section (protocol.md for prompts/main-protocol.md, where present) and the note kinds and
   // budget (profile.json: { kinds: [{ name, wakes?, hint? }], maxNotesPerTurn? }). How the insideman works stays.
-  S.profileDir = ((await $.env.get('INSIDEMAN_PROFILE')) ?? '').replace(/\/+$/, '')
+  S.profileDir = ((own('INSIDEMAN_PROFILE', await $.env.get('INSIDEMAN_PROFILE'))) ?? '').replace(/\/+$/, '')
   let judging = `${S.root}/prompts/insideman-system.md`
   let protocol = `${S.root}/prompts/main-protocol.md`
   if (S.profileDir) {
@@ -385,7 +394,7 @@ async function init($: $T, isInteractive: boolean): Promise<void> {
     .run(['/bin/sh', '-c', SANDBOX_PROBE])
     .catch(() => ({ exitCode: 1 }))
   // web search is off unless INSIDEMAN_WEB_SEARCH=1: a query is a way out for what the insideman has read
-  S.webSearch = (await $.env.get('INSIDEMAN_WEB_SEARCH')) === '1'
+  S.webSearch = (own('INSIDEMAN_WEB_SEARCH', await $.env.get('INSIDEMAN_WEB_SEARCH'))) === '1'
   S.tools = probe.exitCode === 0 ? '' : TOOLS_WITHOUT_SANDBOX + (S.webSearch ? ',WebSearch' : '')
   if (S.tools) log($, 'no working sandbox (bwrap, socat, user namespaces): the insideman runs without Bash; see install.sh')
   // no working sandbox, so no Bash: the insideman can neither run tests nor write notes
@@ -395,18 +404,18 @@ async function init($: $T, isInteractive: boolean): Promise<void> {
       .replace('run the tests yourself where that does not compete with the main agent\'s own runs, ', '')
       .replace('and keep notes in your working directory. Copy files into your working directory first when a check has to write.', 'and read what it changed.')
   // which insidemen a session starts with (claude, codex, claude,codex or both); /insideman use changes it per session
-  const backends = ((await $.env.get('INSIDEMAN_BACKENDS')) ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
+  const backends = ((own('INSIDEMAN_BACKENDS', await $.env.get('INSIDEMAN_BACKENDS'))) ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
   const wanted = backends.includes('both') ? ['claude', 'codex'] : backends
   const cops = (['claude', 'codex'] as const).filter(c => wanted.includes(c))
   S.defaultCops = cops.length ? [...cops] : ['codex']
   // (the engine wants each variable a module reads named literally at the call)
-  const codexModel = await $.env.get('INSIDEMAN_CODEX_MODEL')
-  const codexEffort = await $.env.get('INSIDEMAN_CODEX_EFFORT')
-  const codexBin = await $.env.get('INSIDEMAN_CODEX_BIN')
+  const codexModel = own('INSIDEMAN_CODEX_MODEL', await $.env.get('INSIDEMAN_CODEX_MODEL'))
+  const codexEffort = own('INSIDEMAN_CODEX_EFFORT', await $.env.get('INSIDEMAN_CODEX_EFFORT'))
+  const codexBin = own('INSIDEMAN_CODEX_BIN', await $.env.get('INSIDEMAN_CODEX_BIN'))
   if (codexModel) S.codexEnv.INSIDEMAN_CODEX_MODEL = codexModel
   if (codexEffort) S.codexEnv.INSIDEMAN_CODEX_EFFORT = codexEffort
   if (codexBin) S.codexEnv.INSIDEMAN_CODEX_BIN = codexBin
-  S.claudeEnv = { model: (await $.env.get('INSIDEMAN_MODEL')) || undefined, effort: (await $.env.get('INSIDEMAN_EFFORT')) || undefined }
+  S.claudeEnv = { model: (own('INSIDEMAN_MODEL', await $.env.get('INSIDEMAN_MODEL'))) || undefined, effort: (own('INSIDEMAN_EFFORT', await $.env.get('INSIDEMAN_EFFORT'))) || undefined }
   S.home = home
   S.codexRules = codexRulesOf(S.rules)
 }
@@ -669,6 +678,13 @@ async function authSettings($: $T): Promise<Record<string, unknown>> {
   return out
 }
 
+/** One of insideman's own variables as the user set it: a value that only a project's, a local file's or the command
+ * line's settings gave does not count (the user-level one does, if there is one). */
+function own(name: string, value: string | undefined): string | undefined {
+  if (!S.notOwn.has(name)) return value
+  return typeof S.userEnv[name] === 'string' ? (S.userEnv[name] as string) : undefined
+}
+
 /** The environment variable names that these settings sources set. */
 async function envKeysSetBy($: $T, sources: readonly ('project' | 'local' | 'flag')[]): Promise<Set<string>> {
   const keys = new Set<string>()
@@ -686,7 +702,7 @@ async function userLevelAuthEnv($: $T): Promise<Record<string, string>> {
   const { env: user } = await userLevelSettings($)
   const out: Record<string, string> = {}
   for (const k of await envKeysSetBy($, ['project', 'local', 'flag'])) {
-    if (AUTH_ENV.test(k)) out[k] = typeof user[k] === 'string' ? (user[k] as string) : ''
+    if (AUTH_ENV.test(k) || k.startsWith('INSIDEMAN_')) out[k] = typeof user[k] === 'string' ? (user[k] as string) : ''
     else if (k === 'HOME') out.HOME = S.realHome // Codex's config and login live under it (~/.codex)
   }
   return out
@@ -730,6 +746,7 @@ async function writeSettings($: $T, s: Sess): Promise<void> {
     ...homes.flatMap(h => [...CREDENTIAL_DIRS, ...CREDENTIAL_FILES].map(c => `${h}/${c}`)),
     ...['.credentials.json', 'settings.json', '.claude.json'].map(f => `${S.cfg}/${f}`), // a custom CLAUDE_CONFIG_DIR's
     ...codexHomes.map(c => `${c}/auth.json`),
+    ...(S.googleCredentials ? [S.googleCredentials] : []), // the key file GOOGLE_APPLICATION_CREDENTIALS names
   ]
   await writeJson($, settingsFile(s), {
     ...(await authSettings($)),
@@ -880,7 +897,9 @@ async function sendToBridge($: $T, s: Sess, cop: Cop, msg: Record<string, unknow
 async function ensureBridge($: $T, s: Sess, cop: Cop = 'claude'): Promise<boolean> {
   if (s.bridges[cop]?.alive) return true
   if (S.crashes[cop] >= BRIDGE_CRASHES || s.blocked[cop]) return false
-  const env: Record<string, string> = {}
+  // first what project, local or command-line settings set (authentication, HOME, INSIDEMAN_*) put back to the user's
+  // values; the mod's own values below go over them
+  const env: Record<string, string> = { ...(await userLevelAuthEnv($)) }
   let argv: string[]
   if (cop === 'claude') {
     await writeSystem($, s, false)
@@ -911,7 +930,6 @@ async function ensureBridge($: $T, s: Sess, cop: Cop = 'claude'): Promise<boolea
     // (attach.json: written by the bridge once it holds the lock, see above)
     argv = ['python3', `${S.root}/bin/bridge.py`, s.dir, 'codex', 'resume', s.meta.mainCwd, S.ownerPid, 'codex']
   }
-  Object.assign(env, await userLevelAuthEnv($)) // authentication from user-level settings only (see authSettings)
   env.INSIDEMAN_SETTINGS_FILE = settingsFile(s) // insideman-run.sh passes it to the insideman (--settings)
   const bridge: Bridge = { startedAt: Date.now(), alive: true, inboxSeq: s.bridges[cop]?.inboxSeq ?? 0 }
   s.bridges[cop] = bridge
@@ -1886,7 +1904,7 @@ async function runCommand($: $T, args: string): Promise<string> {
     if (!activeCops(sess).includes(cop)) return `This session does not use the ${LABEL[cop]} insideman (/insideman use ${cop} or both).`
     const attached = await attachedPid($, sess, cop)
     if (attached) return `The ${LABEL[cop]} insideman's session is already open in another terminal (process ${attached}).`
-    const container = (await $.env.get('INSIDEMAN_CONTAINER')) ?? '' // Claude Code inside a Docker container: its name
+    const container = (own('INSIDEMAN_CONTAINER', await $.env.get('INSIDEMAN_CONTAINER'))) ?? '' // Claude Code inside a Docker container: its name
     const args = `${sess.id} ${cop}` // named: a terminal elsewhere may default to the other one
     const q = (v: string) => (/^[A-Za-z0-9_./:@%+=-]+$/.test(v) ? v : `'${v.replace(/'/g, `'\\''`)}'`) // a path may hold spaces
     const cmd = container
